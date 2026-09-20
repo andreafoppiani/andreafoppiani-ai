@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ask — Andrea Foppiani</title>
+
+<style>
+  :root {
+    --paper: #F6F7F9;
+    --ink: #14181F;
+    --ink-soft: #4B5563;
+    --line: #DFE3E8;
+    --accent: #1E3A5F;
+    --accent-soft: #E5EBF1;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: var(--paper);
+    color: var(--ink);
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .card {
+    width: 100%;
+    max-width: 560px;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 36px;
+  }
+  h1 {
+    font-size: 20px;
+    margin: 0 0 8px 0;
+  }
+  p.sub {
+    color: var(--ink-soft);
+    font-size: 14px;
+    margin: 0 0 24px 0;
+  }
+  #sign-in-container {
+    display: flex;
+    justify-content: center;
+  }
+  #app-container {
+    display: none;
+  }
+  #user-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+  }
+  textarea {
+    width: 100%;
+    min-height: 90px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 14px;
+    resize: vertical;
+  }
+  button.ask-btn {
+    margin-top: 12px;
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    padding: 10px 18px;
+    border-radius: 6px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  button.ask-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+  #answer {
+    margin-top: 20px;
+    padding: 16px;
+    background: var(--accent-soft);
+    border-radius: 6px;
+    font-size: 14px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    display: none;
+  }
+  #error {
+    margin-top: 12px;
+    color: #B3261E;
+    font-size: 13px;
+    display: none;
+  }
+</style>
+</head>
+<body>
+
+  <main class="card">
+    <h1>Ask a question</h1>
+    <p class="sub">A simple Q&amp;A tool. Sign in to continue.</p>
+
+    <div id="sign-in-container"></div>
+
+    <div id="app-container">
+      <div id="user-bar">
+        <div id="user-button"></div>
+      </div>
+      <textarea id="question" placeholder="Type your question..."></textarea>
+      <br>
+      <button class="ask-btn" id="ask-btn">Ask</button>
+      <div id="error"></div>
+      <div id="answer"></div>
+    </div>
+  </main>
+
+  <script>
+    // ---- Clerk publishable key ----
+    const CLERK_PUBLISHABLE_KEY = "REPLACE_WITH_YOUR_CLERK_PUBLISHABLE_KEY";
+
+    // Derive Clerk's Frontend API domain directly from the publishable key,
+    // so we don't need to hardcode it separately.
+    function deriveClerkDomain(pubKey) {
+      const encoded = pubKey.split("_")[2];
+      return atob(encoded).replace(/\$$/, "");
+    }
+
+    const clerkDomain = deriveClerkDomain(CLERK_PUBLISHABLE_KEY);
+
+    const script = document.createElement("script");
+    script.async = true;
+    script.crossOrigin = "anonymous";
+    script.setAttribute("data-clerk-publishable-key", CLERK_PUBLISHABLE_KEY);
+    script.src = `https://${clerkDomain}/npm/@clerk/clerk-js@latest/dist/clerk.browser.js`;
+    document.body.appendChild(script);
+
+    script.addEventListener("load", async function () {
+      await window.Clerk.load();
+
+      const signInContainer = document.getElementById("sign-in-container");
+      const appContainer = document.getElementById("app-container");
+      const userButtonDiv = document.getElementById("user-button");
+
+      function render() {
+        if (window.Clerk.user) {
+          signInContainer.style.display = "none";
+          appContainer.style.display = "block";
+          window.Clerk.mountUserButton(userButtonDiv);
+        } else {
+          appContainer.style.display = "none";
+          signInContainer.style.display = "flex";
+          window.Clerk.mountSignIn(signInContainer);
+        }
+      }
+
+      window.Clerk.addListener(render);
+      render();
+
+      // ---- Ask button wiring ----
+      const askBtn = document.getElementById("ask-btn");
+      const questionEl = document.getElementById("question");
+      const answerEl = document.getElementById("answer");
+      const errorEl = document.getElementById("error");
+
+      askBtn.addEventListener("click", async function () {
+        const question = questionEl.value.trim();
+        if (!question) return;
+
+        answerEl.style.display = "none";
+        errorEl.style.display = "none";
+        askBtn.disabled = true;
+        askBtn.textContent = "Thinking...";
+
+        try {
+          const token = await window.Clerk.session.getToken();
+
+          const res = await fetch("/api/ask", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": `Bearer ${token}`
+            },
+            body: JSON.stringify({ question })
+          });
+
+          const data = await res.json();
+
+          if (!res.ok) {
+            throw new Error(data.error || "Something went wrong.");
+          }
+
+          answerEl.textContent = data.answer;
+          answerEl.style.display = "block";
+        } catch (err) {
+          errorEl.textContent = err.message;
+          errorEl.style.display = "block";
+        } finally {
+          askBtn.disabled = false;
+          askBtn.textContent = "Ask";
+        }
+      });
+    });
+  </script>
+
+</body>
+</html>
