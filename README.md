@@ -4,6 +4,7 @@ A small authenticated AI Q&A application hosted at andreafoppiani.com. It is a l
 
 ## Goals and current scope
 
+- Provide general-purpose AI question and answer, not answers grounded in Andrea's profile or private documents.
 - Require users to sign in with Clerk before asking questions.
 - Keep Clerk's secret key and Anthropic API key on the server.
 - Verify each request and validate its question before calling Anthropic.
@@ -32,29 +33,31 @@ Currently, each question is sent to Anthropic as a standalone prompt and the ans
    cp env.example .env.local
    ```
 
-   Set `CLERK_SECRET_KEY` and `ANTHROPIC_API_KEY` in `.env.local`. Do not commit this file.
+   Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, and `ANTHROPIC_API_KEY` in `.env.local`. Use the development Clerk key pair locally. Do not commit this file.
 
-3. Install or run the Vercel CLI, then start the local development server:
+3. Start the local development server:
 
    ```sh
-   npx vercel dev
+   npm run dev
    ```
 
-   Open the local URL printed by the CLI. The `/api/ask` function requires the Vercel development server; opening `index.html` directly will not provide the API route.
+   This command loads `.env.local` into the Vercel CLI process so the `/api/ask` function receives its server-side keys. Open the local URL printed by the CLI. Opening `index.html` directly will not provide the API route.
 
 ## Deploying to Vercel
 
 1. Import the GitHub repository into Vercel.
-2. Add `CLERK_SECRET_KEY` and `ANTHROPIC_API_KEY` to the project's Environment Variables for the environments you will use.
-3. Configure the Clerk application with the deployed site's domain and authentication redirect URLs.
-4. Replace the test Clerk publishable key in `index.html` with the production publishable key before using the production domain.
-5. Deploy, then test sign-in and a question from the deployed site.
+2. Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` to your Clerk production publishable key (`pk_live_...`) for the Production environment.
+3. Set `CLERK_SECRET_KEY` to the matching Clerk production secret key and `ANTHROPIC_API_KEY` for the Production environment.
+4. Configure the production Clerk instance with the deployed site's domain and authentication redirect URLs.
+5. Deploy, then test sign-in and a question from the production site. The config endpoint refuses to initialize production with a test Clerk publishable key.
 
-Never put `CLERK_SECRET_KEY` or `ANTHROPIC_API_KEY` in frontend code or commit them to Git. The publishable Clerk key is intended for frontend use; use the production key for the production deployment.
+Never put `CLERK_SECRET_KEY` or `ANTHROPIC_API_KEY` in frontend code or commit them to Git. The publishable Clerk key is public, but should be configured separately for development and production.
 
 ## Project files
 
 - `index.html` — sign-in UI and question/answer interface
 - `api/ask.js` — authenticated serverless Q&A endpoint
+- `api/config.js` — returns the environment-specific Clerk publishable key to the frontend
+- `scripts/dev.mjs` — local launcher that loads and checks server environment variables before starting Vercel
 - `env.example` — names of required local environment variables; it contains placeholders only
 - `docs/architecture.md` — architecture, request flow, security notes, and future decision points

@@ -119,9 +119,6 @@
   </main>
 
   <script>
-    // ---- Clerk publishable key ----
-    const CLERK_PUBLISHABLE_KEY = "pk_test_ZW5vdWdoLXNsb3RoLTQwOTcuY2xlcmsuYWNjb3VudHMuZGV2JA";
-
     // Derive Clerk's Frontend API domain directly from the publishable key,
     // so we don't need to hardcode it separately.
     function deriveClerkDomain(pubKey) {
@@ -129,81 +126,97 @@
       return atob(encoded).replace(/\$$/, "");
     }
 
-    const clerkDomain = deriveClerkDomain(CLERK_PUBLISHABLE_KEY);
+    const signInContainer = document.getElementById("sign-in-container");
+    const appContainer = document.getElementById("app-container");
+    const userButtonDiv = document.getElementById("user-button");
 
-    const script = document.createElement("script");
-    script.async = true;
-    script.crossOrigin = "anonymous";
-    script.setAttribute("data-clerk-publishable-key", CLERK_PUBLISHABLE_KEY);
-    script.src = `https://${clerkDomain}/npm/@clerk/clerk-js@latest/dist/clerk.browser.js`;
-    document.body.appendChild(script);
-
-    script.addEventListener("load", async function () {
-      await window.Clerk.load();
-
-      const signInContainer = document.getElementById("sign-in-container");
-      const appContainer = document.getElementById("app-container");
-      const userButtonDiv = document.getElementById("user-button");
-
-      function render() {
-        if (window.Clerk.user) {
-          signInContainer.style.display = "none";
-          appContainer.style.display = "block";
-          window.Clerk.mountUserButton(userButtonDiv);
-        } else {
-          appContainer.style.display = "none";
-          signInContainer.style.display = "flex";
-          window.Clerk.mountSignIn(signInContainer);
+    async function initializeClerk() {
+      try {
+        const configResponse = await fetch("/api/config");
+        const config = await configResponse.json();
+        if (!configResponse.ok || !config.clerkPublishableKey) {
+          throw new Error("Sign-in configuration is unavailable.");
         }
-      }
 
-      window.Clerk.addListener(render);
-      render();
+        const clerkPublishableKey = config.clerkPublishableKey;
+        const clerkDomain = deriveClerkDomain(clerkPublishableKey);
+        const script = document.createElement("script");
+        script.async = true;
+        script.crossOrigin = "anonymous";
+        script.setAttribute("data-clerk-publishable-key", clerkPublishableKey);
+        script.src = `https://${clerkDomain}/npm/@clerk/clerk-js@latest/dist/clerk.browser.js`;
+        script.addEventListener("error", function () {
+          signInContainer.textContent = "Sign-in could not be loaded. Please try again later.";
+        });
+        script.addEventListener("load", async function () {
+          await window.Clerk.load();
 
-      // ---- Ask button wiring ----
-      const askBtn = document.getElementById("ask-btn");
-      const questionEl = document.getElementById("question");
-      const answerEl = document.getElementById("answer");
-      const errorEl = document.getElementById("error");
-
-      askBtn.addEventListener("click", async function () {
-        const question = questionEl.value.trim();
-        if (!question) return;
-
-        answerEl.style.display = "none";
-        errorEl.style.display = "none";
-        askBtn.disabled = true;
-        askBtn.textContent = "Thinking...";
-
-        try {
-          const token = await window.Clerk.session.getToken();
-
-          const res = await fetch("/api/ask", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "Authorization": `Bearer ${token}`
-            },
-            body: JSON.stringify({ question })
-          });
-
-          const data = await res.json();
-
-          if (!res.ok) {
-            throw new Error(data.error || "Something went wrong.");
+          function render() {
+            if (window.Clerk.user) {
+              signInContainer.style.display = "none";
+              appContainer.style.display = "block";
+              window.Clerk.mountUserButton(userButtonDiv);
+            } else {
+              appContainer.style.display = "none";
+              signInContainer.style.display = "flex";
+              window.Clerk.mountSignIn(signInContainer);
+            }
           }
 
-          answerEl.textContent = data.answer;
-          answerEl.style.display = "block";
-        } catch (err) {
-          errorEl.textContent = err.message;
-          errorEl.style.display = "block";
-        } finally {
-          askBtn.disabled = false;
-          askBtn.textContent = "Ask";
-        }
-      });
-    });
+          window.Clerk.addListener(render);
+          render();
+
+          // ---- Ask button wiring ----
+          const askBtn = document.getElementById("ask-btn");
+          const questionEl = document.getElementById("question");
+          const answerEl = document.getElementById("answer");
+          const errorEl = document.getElementById("error");
+
+          askBtn.addEventListener("click", async function () {
+            const question = questionEl.value.trim();
+            if (!question) return;
+
+            answerEl.style.display = "none";
+            errorEl.style.display = "none";
+            askBtn.disabled = true;
+            askBtn.textContent = "Thinking...";
+
+            try {
+              const token = await window.Clerk.session.getToken();
+
+              const res = await fetch("/api/ask", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "Authorization": `Bearer ${token}`
+                },
+                body: JSON.stringify({ question })
+              });
+
+              const data = await res.json();
+
+              if (!res.ok) {
+                throw new Error(data.error || "Something went wrong.");
+              }
+
+              answerEl.textContent = data.answer;
+              answerEl.style.display = "block";
+            } catch (err) {
+              errorEl.textContent = err.message;
+              errorEl.style.display = "block";
+            } finally {
+              askBtn.disabled = false;
+              askBtn.textContent = "Ask";
+            }
+          });
+        });
+        document.body.appendChild(script);
+      } catch (err) {
+        signInContainer.textContent = "Sign-in configuration is unavailable. Please try again later.";
+      }
+    }
+
+    initializeClerk();
   </script>
 
 </body>

@@ -19,6 +19,21 @@ export default async function handler(req, res) {
       secretKey: process.env.CLERK_SECRET_KEY
     });
   } catch (err) {
+    const message = err instanceof Error ? err.message : "";
+    const clerkReason = err && typeof err.reason === "string" ? err.reason : "";
+    const reason = /^[a-z0-9-]+$/.test(clerkReason)
+      ? clerkReason
+      : /expir/i.test(message)
+        ? "expired-token"
+        : /secretkey/i.test(message)
+          ? "missing-secret-configuration"
+          : /secret|key|signature/i.test(message)
+            ? "secret-or-signature"
+            : "unclassified-verification-error";
+    console.error("Clerk token verification failed:", reason, {
+      secretKeyConfigured: Boolean(process.env.CLERK_SECRET_KEY),
+      jwtKeyConfigured: Boolean(process.env.CLERK_JWT_KEY)
+    });
     return res.status(401).json({ error: "Session invalid or expired." });
   }
 
@@ -28,7 +43,8 @@ export default async function handler(req, res) {
 
   // ---- 2. Validate the request body ----
   const { question } = req.body || {};
-  if (!question || typeof question !== "string" || question.length > 2000) {
+  const normalizedQuestion = typeof question === "string" ? question.trim() : "";
+  if (!normalizedQuestion || normalizedQuestion.length > 2000) {
     return res.status(400).json({ error: "Please provide a valid question." });
   }
 
@@ -44,7 +60,8 @@ export default async function handler(req, res) {
       body: JSON.stringify({
         model: "claude-sonnet-4-6",
         max_tokens: 1000,
-        messages: [{ role: "user", content: question }]
+        system: "You are a helpful general-purpose AI assistant. Answer clearly and accurately. Ask a clarifying question when needed, and be transparent when you are uncertain or lack current information.",
+        messages: [{ role: "user", content: normalizedQuestion }]
       })
     });
 

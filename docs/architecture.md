@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Andrea Foppiani AI is a small authenticated Q&A web application. Its current purpose is to provide a clear starting point for a personal AI application while keeping authentication and provider credentials out of the browser.
+Andrea Foppiani AI is a small authenticated, general-purpose Q&A web application. It sends a user's standalone question to Anthropic and displays the generated answer. It is not currently intended to answer from Andrea's profile or private documents.
 
 The design favors a minimal static frontend and one serverless API route. This makes the end-to-end flow easy to understand and leaves room to add capabilities only when there is a concrete need.
 
@@ -13,6 +13,7 @@ The design favors a minimal static frontend and one serverless API route. This m
 - Keep Anthropic credentials and Clerk secret credentials server-side.
 - Validate the incoming question and return a simple answer or an actionable error.
 - Keep the application deployable as a small Vercel project.
+- Be transparent when an answer is uncertain or the model lacks current information.
 
 ## Out of scope today
 
@@ -22,7 +23,7 @@ These are not implemented and should not be assumed when using the app:
 - Conversation history, user profiles in an application database, or saved answers.
 - Streaming output, file uploads, or multiple model/provider selection.
 - Per-user quotas, rate limiting, billing, or an administrative interface.
-- A system prompt that grounds answers in Andrea's biography or private material.
+- A system prompt or retrieval layer that grounds answers in Andrea's biography or private material.
 
 ## Components
 
@@ -31,7 +32,8 @@ These are not implemented and should not be assumed when using the app:
 | `index.html` | Renders sign-in and Q&A UI, loads Clerk JS, obtains the active session token, calls the API, and displays the response as text. |
 | Clerk JS | Signs users in and provides the session token to the browser. The publishable key is public configuration, not a secret. |
 | `api/ask.js` | Accepts `POST /api/ask`, verifies the Clerk token, validates the question, calls Anthropic, and returns JSON. |
-| Anthropic Messages API | Generates the answer using the configured model. |
+| `api/config.js` | Returns the environment-specific Clerk publishable key to the frontend; refuses a test key in Vercel production. |
+| Anthropic Messages API | Generates a general-purpose answer using the configured model and system instruction. |
 | Vercel | Serves the static page and runs `api/ask.js` as a serverless function in deployment and local development. |
 
 ## Request flow
@@ -80,7 +82,7 @@ Request body:
 }
 ```
 
-The handler requires a non-empty string no longer than 2,000 characters. On success it returns:
+The handler trims the input, then requires a non-empty string no longer than 2,000 characters. It sends the normalized question as a standalone user prompt with a general-purpose assistant instruction. On success it returns:
 
 ```json
 {
@@ -94,7 +96,7 @@ Current error responses are `405` for methods other than POST, `401` for missing
 
 | Variable / value | Where it belongs | Notes |
 | --- | --- | --- |
-| `CLERK_PUBLISHABLE_KEY` | `index.html` | Public frontend configuration. The current value is a Clerk test key; use the corresponding production publishable key for production. |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Local `.env.local` and Vercel environment variables | Public configuration returned by `/api/config`. Use a matching test key locally and live key in Vercel Production. |
 | `CLERK_SECRET_KEY` | Local `.env.local` and Vercel environment variables | Secret. Used by the server to verify Clerk session tokens. |
 | `ANTHROPIC_API_KEY` | Local `.env.local` and Vercel environment variables | Secret. Used only by the API handler for provider requests. |
 
@@ -102,7 +104,7 @@ Never expose or commit `CLERK_SECRET_KEY` or `ANTHROPIC_API_KEY`. `.gitignore` e
 
 ## Local and production runtime
 
-The project uses Node.js 18 or later and ES modules. Run the app through Vercel's development server so `/api/ask` is available; opening the HTML file directly only serves the UI and cannot run the serverless function.
+The project uses Node.js 18 or later and ES modules. Run `npm run dev` for local development. `scripts/dev.mjs` loads `.env.local`, checks that the Clerk and Anthropic server keys are present, and starts Vercel with those values in its process environment so the API routes can read them. Opening the HTML file directly only serves the UI and cannot run the serverless functions.
 
 For deployment, Vercel serves the static frontend and API route. Configure both server secrets in Vercel and configure Clerk with the deployed domain and appropriate allowed origins/redirect URLs. The current frontend loads Clerk JS from Clerk's frontend domain using the key in `index.html`.
 
@@ -118,8 +120,8 @@ For deployment, Vercel serves the static frontend and API route. Configure both 
 
 Before adding features, decide what the app should become:
 
-1. **Personal profile assistant:** define which public information may be used, where the source of truth lives, and how updates are reviewed.
-2. **Private knowledge assistant:** choose a data-ingestion process, access controls, retention policy, and retrieval architecture before uploading private documents.
-3. **General Q&A tool:** add rate limits, usage budgets, and abuse monitoring before opening access broadly.
+1. **General Q&A (current direction):** add rate limits, usage budgets, and abuse monitoring before opening access broadly.
+2. **Personal profile assistant (possible future direction):** define which public information may be used, where the source of truth lives, and how updates are reviewed.
+3. **Private knowledge assistant (possible future direction):** choose a data-ingestion process, access controls, retention policy, and retrieval architecture before uploading private documents.
 
 Whichever direction is chosen, keep authorization and provider calls on the server, validate all inputs server-side, and document new data flows and retention behavior when they are introduced.
