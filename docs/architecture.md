@@ -2,13 +2,14 @@
 
 ## Purpose
 
-Andrea Foppiani AI is a small authenticated, general-purpose Q&A web application. It sends a user's standalone question to Anthropic and displays the generated answer. It is not currently intended to answer from Andrea's profile or private documents.
+Andrea Foppiani AI is a small authenticated, general-purpose Q&A web application hosted at `ai.andreafoppiani.com`. It sends a user's standalone question to Anthropic and displays the generated answer. It is not currently intended to answer from Andrea's profile or private documents.
 
 The design favors a minimal static frontend and one serverless API route. This makes the end-to-end flow easy to understand and leaves room to add capabilities only when there is a concrete need.
 
 ## Current goals
 
 - Authenticate users through Clerk before showing the question interface.
+- Use email verification codes with restricted, invitation-based sign-up in the production Clerk instance. Google and GitHub sign-in are currently disabled.
 - Verify the caller's Clerk session on the server for every AI request.
 - Keep Anthropic credentials and Clerk secret credentials server-side.
 - Validate the incoming question and return a simple answer or an actionable error.
@@ -97,7 +98,7 @@ Current error responses are `405` for methods other than POST, `401` for missing
 | Variable / value | Where it belongs | Notes |
 | --- | --- | --- |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Local `.env.local` and Vercel environment variables | Public configuration returned by `/api/config`. Use a matching test key locally and live key in Vercel Production. |
-| `CLERK_SECRET_KEY` | Local `.env.local` and Vercel environment variables | Secret. Used by the server to verify Clerk session tokens. |
+| `CLERK_SECRET_KEY` | Local `.env.local` and Vercel environment variables | Secret. Used by the server to verify Clerk session tokens. In Vercel Production, it must be the live secret key paired with the production publishable key. Redeploy after adding or changing it. |
 | `ANTHROPIC_API_KEY` | Local `.env.local` and Vercel environment variables | Secret. Used only by the API handler for provider requests. |
 
 Never expose or commit `CLERK_SECRET_KEY` or `ANTHROPIC_API_KEY`. `.gitignore` excludes local environment files. `env.example` documents variable names with placeholders only.
@@ -106,13 +107,14 @@ Never expose or commit `CLERK_SECRET_KEY` or `ANTHROPIC_API_KEY`. `.gitignore` e
 
 The project uses Node.js 18 or later and ES modules. Run `npm run dev` for local development. `scripts/dev.mjs` loads `.env.local`, checks that the Clerk and Anthropic server keys are present, and starts Vercel with those values in its process environment so the API routes can read them. Opening the HTML file directly only serves the UI and cannot run the serverless functions.
 
-For deployment, Vercel serves the static frontend and API route. Configure both server secrets in Vercel and configure Clerk with the deployed domain and appropriate allowed origins/redirect URLs. The current frontend loads Clerk JS from Clerk's frontend domain using the key in `index.html`.
+For deployment, Vercel serves the static frontend and API route at `https://ai.andreafoppiani.com`; the root domain remains the separate portfolio site. Configure the Vercel domain and environment variables, then configure the Clerk Production instance with the app domain and appropriate redirect URLs. Production sign-in uses email codes, with restricted sign-up managed through invitations. The current frontend loads Clerk JS from Clerk's frontend domain using the key returned by `/api/config`.
 
 ## Operational limitations to remember
 
 - The endpoint has a character limit, but does not yet have rate limiting or per-user usage quotas. Authentication alone does not prevent an authenticated user from making repeated provider requests.
 - The handler currently relies on Vercel-style parsed `req.body` and response objects.
 - The Anthropic model identifier and maximum output token count are hardcoded in the handler.
+- The frontend currently loads Clerk JS from the `@latest` version alias rather than a pinned version.
 - Provider failures are logged server-side and returned to the browser as a generic error; provider response bodies should not be exposed to users.
 - There are no automated tests or usage/latency monitoring configured in the project yet.
 
