@@ -44,25 +44,38 @@ sequenceDiagram
     actor User
     participant Browser as index.html + Clerk JS
     participant API as POST /api/ask
-    participant Clerk as Clerk token verification
+    participant Clerk as Clerk
     participant AI as Anthropic Messages API
 
-    User->>Browser: Sign in
-    Browser->>Clerk: Clerk JS manages sign-in
+    Browser->>API: GET /api/config
+    API-->>Browser: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+    User->>Browser: Sign in with invited email and verification code
+    Browser->>Clerk: Clerk JS authenticates the user
     Clerk-->>Browser: Authenticated session
     User->>Browser: Submit a question
-    Browser->>Browser: Get session token
-    Browser->>API: JSON question + Bearer token
-    API->>Clerk: Verify session token
-    Clerk-->>API: Verified claims / user subject
-    API->>API: Validate question
+    Browser->>Clerk: Get session token
+    Clerk-->>Browser: Signed session token
+    Browser->>API: JSON question and Bearer token
+    API->>API: Verify token with CLERK_SECRET_KEY
+    API->>API: Check verified subject and validate question
     API->>AI: Send standalone user prompt
     AI-->>API: Generated text
     API-->>Browser: JSON answer
     Browser-->>User: Render answer as text
 ```
 
-The browser uses `textContent` for the answer, so model output is displayed as text instead of being interpreted as HTML.
+### Authentication and authorization steps
+
+1. **Provisioning and sign-in:** In the Clerk Production instance, sign-up is restricted and users are invited. Production sign-in uses an email verification code; Google and GitHub sign-in are disabled. Clerk verifies the sign-in and creates a session. This controls who can obtain an account, but is not a role or permission system.
+2. **Public Clerk configuration:** The browser requests `GET /api/config`, implemented by `api/config.js`. The handler returns `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` after checking its format and, when `VERCEL_ENV` is `production`, rejecting a test key. The key lets Clerk JS initialize the correct instance; it is public and does not grant access to `/api/ask`.
+3. **Client-side UI:** In `index.html`, Clerk JS loads and exposes the signed-in session. The page shows the question interface when `window.Clerk.user` exists. This is a user-experience check only; a caller can bypass the page, so the API does not trust this browser state.
+4. **Bearer token:** On submission, `index.html` calls `window.Clerk.session.getToken()` and sends the returned signed session token in the `Authorization: Bearer ...` header over HTTPS. The token is a credential: do not log it, put it in URLs, or persist it in application storage.
+5. **Server verification:** `api/ask.js` accepts `POST /api/ask`, extracts the bearer token, and passes it to Clerk's `verifyToken()` with `CLERK_SECRET_KEY`. Clerk verifies the token signature and its validity claims, including expiration. The API rejects missing tokens, verification failures, and tokens without a verified `sub` claim. A client cannot establish identity merely by sending a user ID or setting browser state.
+6. **Endpoint authorization:** The current authorization rule in `api/ask.js` is simply “has a valid Clerk session.” The handler does not check roles, organizations, user-specific entitlements, or ownership. All authenticated users have the same ability to submit questions; invitation-only sign-up is not a substitute for per-user authorization or usage controls.
+7. **Question and provider call:** After authentication, `api/ask.js` trims the request's `question` into `normalizedQuestion` and validates it, then sends it to Anthropic with a server-controlled model, token limit, and system instruction. The browser cannot supply the provider key or override these server-side parameters.
+8. **Answer rendering:** The API returns JSON and `index.html` writes the answer with `textContent`, so model output is displayed as text rather than interpreted as HTML.
+
+The browser-to-app and app-to-provider connections use HTTPS. The app does not persist conversations or answers in an application database, but each submitted question is sent to Anthropic; provider handling and retention are governed by the configured Anthropic service and account terms.
 
 ## API contract
 
@@ -95,13 +108,25 @@ Current error responses are `405` for methods other than POST, `401` for missing
 
 ## Configuration and trust boundaries
 
-| Variable / value | Where it belongs | Notes |
+| Variable / value | Where it belongs | Purpose and security role |
 | --- | --- | --- |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Local `.env.local` and Vercel environment variables | Public configuration returned by `/api/config`. Use a matching test key locally and live key in Vercel Production. |
-| `CLERK_SECRET_KEY` | Local `.env.local` and Vercel environment variables | Secret. Used by the server to verify Clerk session tokens. In Vercel Production, it must be the live secret key paired with the production publishable key. Redeploy after adding or changing it. |
-| `ANTHROPIC_API_KEY` | Local `.env.local` and Vercel environment variables | Secret. Used only by the API handler for provider requests. |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Local `.env.local` and Vercel environment variables | Public Clerk instance identifier returned by `/api/config`. It initializes Clerk JS but does not authenticate a request by itself. Use the matching test key locally and production key in Vercel. |
+| `CLERK_SECRET_KEY` | Local `.env.local` and Vercel environment variables | Server-only secret passed to `verifyToken()`. It lets the backend verify Clerk-issued session tokens. In Vercel Production, it must belong to the same Clerk instance as the production publishable key. Keep it out of browser code and logs; redeploy after adding or changing it. |
+| `CLERK_JWT_KEY` | Not required by the current request path | `api/ask.js` does not pass this variable to `verifyToken()`; it only logs whether it is present when token verification throws. Setting it does not change the current verification behavior. |
+| `ANTHROPIC_API_KEY` | Local `.env.local` and Vercel environment variables | Server-only provider credential sent to Anthropic in the `x-api-key` header. It protects the app's provider account and must never reach the browser or be committed. |
+| `VERCEL_ENV` | Set by Vercel | Deployment context used by `/api/config` to refuse a test Clerk publishable key in Production. It is configuration, not a credential. |
+| `Authorization: Bearer <session token>` | Browser request to `POST /api/ask` | Per-request proof of the user's Clerk session. It is a bearer credential and must be sent only over HTTPS; the server verifies it rather than trusting client-supplied identity data. |
 
 Never expose or commit `CLERK_SECRET_KEY` or `ANTHROPIC_API_KEY`. `.gitignore` excludes local environment files. `env.example` documents variable names with placeholders only.
+
+### Confidentiality and integrity boundaries
+
+- **Browser boundary:** The publishable key and the user's own session token are available to browser code. The key is intentionally public. The session token must be treated as sensitive because anyone holding it may act as that session until it expires or is revoked.
+- **Server boundary:** `CLERK_SECRET_KEY` and `ANTHROPIC_API_KEY` stay in the Vercel function environment. Only the server uses them. Keep them scoped to the correct environment and limit dashboard access to trusted operators.
+- **Identity integrity:** `verifyToken()` checks the Clerk token using the server-side secret key. The API uses the verified `sub` claim only to confirm that the token identifies a user; it does not currently use that subject for per-user authorization, audit records, or quotas.
+- **Input and output integrity:** The API accepts only `POST`, trims the question, and requires a non-empty string of at most 2,000 characters. The prompt configuration is set server-side. The response is rendered as text, not HTML.
+- **Logging:** Verification-failure logs record a reason and whether relevant environment variables are configured; they should not contain session tokens or secret values. Anthropic non-success responses are currently logged server-side, so keep provider logs access-controlled and avoid adding prompts, credentials, or tokens to log messages.
+- **Limits:** HTTPS and token verification protect the request path, but the app currently has no rate limits, per-user quotas, roles, or usage budgets. A valid user can make repeated provider requests.
 
 ## Local and production runtime
 
